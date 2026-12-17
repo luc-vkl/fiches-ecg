@@ -1,0 +1,2 @@
+Appli Fiches maths ECG (installable).
+Mettre tout ce dossier en ligne (GitHub Pages ou Netlify), ouvrir l'adresse dans Safari, puis Partager > Sur l'écran d'accueil.
