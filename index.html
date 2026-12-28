@@ -153,7 +153,25 @@ h3.sec{font-size:15px;color:var(--mute);margin:20px 0 8px;font-weight:700}
 </div>
 </section>
 <section id="v-sauvegarde" hidden>
-<h2 class="ch" style="margin-top:0">Transférer ta progression</h2>
+<div id="ghbox">
+<h2 class="ch" style="margin-top:0">Synchro automatique Mac ↔ iPhone</h2>
+<div id="ghoff">
+<p>Ta progression est gardée dans un fichier privé de ton compte GitHub. Chaque appareil l'envoie et la récupère tout seul, même s'il n'a eu du réseau que plus tard. À faire une seule fois par appareil :</p>
+<ol>
+<li>Ouvre <a href="https://github.com/settings/tokens/new?scopes=gist&amp;description=Fiches%20ECG" target="_blank" rel="noopener">ce lien</a> (connecté à GitHub).</li>
+<li>Dans <b>Expiration</b>, choisis <b>No expiration</b>, puis appuie sur <b>Generate token</b> tout en bas.</li>
+<li>Copie le code qui commence par <b>ghp_</b> et colle-le ici :</li>
+</ol>
+<input id="ghtok" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ghp_…" style="width:100%;font-family:ui-monospace,Menlo,monospace;font-size:15px;padding:10px;box-sizing:border-box">
+<div class="bar" style="margin-top:10px"><button class="save" id="ghon_b" style="margin:0">Activer la synchro</button><span class="note" id="ghmsg"></span></div>
+</div>
+<div id="ghon" hidden>
+<p id="ghst"></p>
+<div class="bar"><button class="save" id="ghnow" style="margin:0">Synchroniser maintenant</button><button class="ghost" id="ghcopy">Copier mon code (pour l'autre appareil)</button><button class="ghost" id="ghdel">Désactiver sur cet appareil</button></div>
+<p class="note" id="ghmsg2"></p>
+</div>
+<h2 class="ch">Transfert manuel (secours)</h2>
+</div>
 <p>Pour passer de l'appli en ligne à la version hors ligne, ou l'inverse : copie ta progression d'un côté, colle-la de l'autre. Les deux sont fusionnées et, pour chaque carte, la révision la plus récente est gardée. Tes cartes perso sont incluses.</p>
 <div class="bar"><button class="save" id="bcopy" style="margin:0">Copier ma progression</button><span class="note" id="bmsg"></span></div>
 <label class="f2" for="bimp" style="display:block;font-weight:700;margin:16px 0 4px">Coller une progression ici</label>
@@ -3849,7 +3867,7 @@ const MES=parse($('#d-mes').textContent,'mes'),LIB=parse($('#d-lib').textContent
 
 let S={srs:{},custom:[],day:'',newDone:0};
 try{const r=JSON.parse(localStorage.getItem(KEY)||'null');if(r)S=Object.assign(S,r)}catch(e){}
-function saveLocal(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+function saveLocal(noSync){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}if(!noSync)ghLater()}
 function today(){const d=new Date();return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate()}
 const NEWMAX=40;
 
@@ -4134,6 +4152,83 @@ async function connect(){
   }catch(e){}
 }
 
+
+/* ---------- synchro automatique (GitHub Gist) ---------- */
+const GHK='fichesECG.gh',GFN='fiches-ecg-progression.json';
+let GH={};try{GH=JSON.parse(localStorage.getItem(GHK)||'{}')||{}}catch(e){GH={}}
+function ghSave(){try{localStorage.setItem(GHK,JSON.stringify(GH))}catch(e){}}
+let ghT=null,ghBusy=false,ghAgain=false;
+function ghLater(){if(!GH.token)return;clearTimeout(ghT);ghT=setTimeout(ghSync,8000)}
+async function gh(path,opt={}){
+  const h={'Authorization':'Bearer '+GH.token,'Accept':'application/vnd.github+json'};if(opt.body)h['Content-Type']='application/json';
+  const r=await fetch('https://api.github.com'+path,{...opt,cache:'no-store',headers:h});
+  if(r.status==401)throw 'auth';if(r.status==403||r.status==404&&path=='/gists?per_page=100&page=1')throw 'scope';if(!r.ok)throw 'http'+r.status;return r.json();
+}
+function hhmm(t){const d=new Date(t);return d.getHours()+'h'+String(d.getMinutes()).padStart(2,'0')}
+function ghStatus(k){
+  const on=!!GH.token;$('#ghoff').hidden=on;$('#ghon').hidden=!on;if(!on)return;
+  const msg={ok:'✅ Synchro activée. Dernière synchro à '+hhmm(GH.last||Date.now())+'.',
+    off:'📴 Pas de réseau : ta progression est gardée ici et sera envoyée dès que tu auras de la connexion.',
+    auth:'⚠️ GitHub refuse ce code (il a peut-être été supprimé ou a expiré). Désactive puis recrée un code.',
+    scope:'⚠️ Ce code n\'a pas le droit « gist ». Désactive, puis recrée-le avec le lien en cochant bien « gist ».',
+    err:'⚠️ Synchro impossible pour l\'instant, nouvel essai automatique plus tard.',run:'🔄 Synchro en cours…'};
+  $('#ghst').textContent=msg[k]||msg.ok;
+  $('#sync').textContent=k=='ok'||k=='run'?'Progression synchronisée (Mac ↔ iPhone)':k=='off'?'Hors connexion · synchro dès que possible':'Synchro en pause (voir Sauvegarde)';
+}
+async function ghFind(){
+  if(GH.gist){try{return await gh('/gists/'+GH.gist)}catch(e){if(e=='auth')throw e}}
+  for(let p=1;p<=10;p++){const l=await gh('/gists?per_page=100&page='+p);
+    for(const x of l)if(x.files&&x.files[GFN])return await gh('/gists/'+x.id);
+    if(l.length<100)break}
+  return null;
+}
+async function ghSync(){
+  if(!GH.token)return;if(ghBusy){ghAgain=true;return}
+  if(navigator.onLine===false){ghStatus('off');return}
+  ghBusy=true;clearTimeout(ghT);
+  try{
+    const g=await ghFind();let R=null;
+    if(g){GH.gist=g.id;const f=g.files[GFN];let c=f.content;
+      if(f.truncated)c=await (await fetch(f.raw_url,{cache:'no-store'})).text();
+      try{R=JSON.parse(c)}catch(e){R=null}}
+    if(R&&R.app!='fichesECG')R=null;
+    let got=0,need=!R;
+    if(R){
+      got=mergeIn(R.srs,R.custom,false);
+      const td=today();
+      if(R.day==td){if(S.day!=td){S.day=td;S.newDone=R.newDone||0;got++}else if((R.newDone||0)>S.newDone){S.newDone=R.newDone;got++}}
+      const rs=R.srs||{},rc={};for(const c of R.custom||[])if(c&&c.id)rc[c.id]=c;
+      for(const [cid,l] of Object.entries(S.srs))if(!rs[cid]||(l.t||0)>(rs[cid].t||0)){need=true;break}
+      if(!need)for(const c of S.custom)if(!rc[c.id]||(c.t||0)>(rc[c.id].t||0)){need=true;break}
+      if(!need&&S.day==td&&(R.day!=td||S.newDone>(R.newDone||0)))need=true;
+    }
+    saveLocal(true);
+    if(need){
+      const content=JSON.stringify({app:'fichesECG',v:1,srs:S.srs,custom:S.custom,day:S.day,newDone:S.newDone,t:Date.now()});
+      if(g)await gh('/gists/'+g.id,{method:'PATCH',body:JSON.stringify({files:{[GFN]:{content}}})});
+      else{const n=await gh('/gists',{method:'POST',body:JSON.stringify({description:'Fiches maths ECG : ta progression (ne pas supprimer)',public:false,files:{[GFN]:{content}}})});GH.gist=n.id}
+    }
+    GH.last=Date.now();ghSave();ghStatus('ok');
+    if(got){fillDecks();delete $('#v-mes-chapitres').dataset.built;if(!shown)route()}
+  }catch(e){ghStatus(e=='auth'||e=='scope'?e:(navigator.onLine===false?'off':'err'))}
+  ghBusy=false;if(ghAgain){ghAgain=false;setTimeout(ghSync,300)}
+}
+$('#ghon_b').onclick=async()=>{
+  const tk=$('#ghtok').value.trim().replace(/\s/g,'');
+  if(!/^(ghp_|github_pat_)[A-Za-z0-9_]{20,}$/.test(tk)){$('#ghmsg').textContent='Ce code ne ressemble pas à un code GitHub (il commence par ghp_).';return}
+  $('#ghmsg').textContent='Vérification…';GH={token:tk};
+  try{await gh('/gists?per_page=1&page=1');ghSave();$('#ghtok').value='';$('#ghmsg').textContent='';ghStatus('run');await ghSync();
+    if(!GH.token||!GH.last)return;$('#ghmsg2').textContent='C\'est activé ! Fais pareil sur l\'autre appareil (même code ou nouveau code, les deux marchent).'}
+  catch(e){GH={};$('#ghmsg').textContent=e=='auth'?'GitHub refuse ce code : vérifie que tu l\'as copié en entier.':e=='scope'?'Ce code n\'a pas le droit « gist » : recrée-le avec le lien ci-dessus.':'Pas de connexion à GitHub pour l\'instant, réessaie.'}
+};
+$('#ghnow').onclick=()=>{ghStatus('run');ghSync()};
+$('#ghcopy').onclick=async()=>{try{await navigator.clipboard.writeText(GH.token);$('#ghmsg2').textContent='Code copié. Colle-le dans l\'onglet Sauvegarde de l\'autre appareil (sur Mac et iPhone avec le même identifiant Apple, le copier-coller passe de l\'un à l\'autre).'}catch(e){$('#ghmsg2').textContent=GH.token}};
+$('#ghdel').onclick=()=>{GH={};ghSave();$('#ghmsg2').textContent='';ghStatus('ok');$('#sync').textContent='Progression gardée sur cet appareil'};
+addEventListener('online',()=>ghSync());
+document.addEventListener('visibilitychange',()=>{if(GH.token)ghSync()});
+setInterval(()=>{if(GH.token&&document.visibilityState!='hidden')ghSync()},120000);
+if(window.claude&&window.claude.use)$('#ghbox').hidden=true;
+ghStatus(GH.last?'ok':'run');if(GH.token)ghSync();
 fillDecks();route();connect();
 }
 </script>
